@@ -106,8 +106,8 @@ describe("buildSlantExport", () => {
       contactEvents: [touch("e1", "c1", { notes: "one" }), touch("e2", "c2", { notes: "two" })],
     }));
     expect(notes.rows).toEqual([
-      ["Nguyen, Lin", "Client", "03/14/2026", "Meeting · Matt · 45 min — one"],
-      ["Nguyen, Lin (2)", "Client", "03/14/2026", "Meeting · Matt · 45 min — two"],
+      ["Nguyen, Lin", "Client", "03/14/2026", "Meeting on 03/14/2026 · Matt · 45 min — one"],
+      ["Nguyen, Lin (2)", "Client", "03/14/2026", "Meeting on 03/14/2026 · Matt · 45 min — two"],
     ]);
   });
 
@@ -125,7 +125,7 @@ describe("buildSlantExport", () => {
       ],
     })).notes.rows;
     expect(run("Annual review").map((r) => r[3])).toEqual([
-      "Meeting · Matt · 45 min · Whitfield, Daniel; Whitfield, Mara — Annual review",
+      "Meeting on 03/14/2026 · Matt · 45 min · Whitfield, Daniel; Whitfield, Mara — Annual review",
     ]);
     expect(run("Mara's own follow-up")).toHaveLength(2);
   });
@@ -193,7 +193,7 @@ describe("buildSlantExport", () => {
       });
       expect(notes.rows).toEqual([
         ["Daniel Whitfield", "Client", "", "Relationship Hub record — Advisor: Matt; Client Status: Active; Individual Tier: S; Managed Assets: 250000; Redtail ID: 48200; Original Household Name: Whitfield, Daniel Q. & Mara; Tags: RMD"],
-        ["Daniel Whitfield", "Client", "03/14/2026", "Meeting · Matt · 45 min — Annual review"],
+        ["Daniel Whitfield", "Client", "03/14/2026", "Meeting on 03/14/2026 · Matt · 45 min — Annual review"],
       ]);
     });
 
@@ -250,6 +250,15 @@ describe("buildSlantExport", () => {
     expect(count(exported)).toEqual(count(written));
   });
 
+  it("has a dated note for every meeting, written up or not", () => {
+    const meetings = base.contactEvents.filter((e) => e.type === "meeting");
+    expect(meetings.some((e) => !e.notes)).toBe(true);
+    const notes = buildSlantExport(base).notes.rows.filter(
+      (r) => r[1] === "Client" && String(r[3]).startsWith(`Meeting on ${r[2]}`),
+    );
+    expect(notes).toHaveLength(meetings.length);
+  });
+
   it("carries the whole demo book, every note matching an exported household", () => {
     const out = buildSlantExport(base);
     const ids = new Set(records(out.clients).map((r) => r["Household ID"]));
@@ -262,7 +271,7 @@ describe("buildSlantExport", () => {
     for (const [name, type, date, content] of out.notes.rows) {
       expect(known).toContain(`${type}|${name}`);
       expect(date).toMatch(/^\d\d\/\d\d\/\d{4}$/);
-      expect(content).toBeTruthy();
+      expect(content).toContain(` on ${date} · `);
     }
   });
 });
