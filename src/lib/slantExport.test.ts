@@ -164,7 +164,7 @@ describe("buildSlantExport", () => {
       const all = buildSlantExport(data, viaRedtail);
       const books = (["matt", "joint", "advisor_b"] as const).map((b) => buildSlantExport(data, viaRedtail, b));
       const sorted = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).sort();
-      for (const sheet of ["clients", "prospects", "notes"] as const) {
+      for (const sheet of ["clients", "prospects", "notes", "meetingDates"] as const) {
         expect(sorted(books.flatMap((b) => b[sheet].rows))).toEqual(sorted(all[sheet].rows));
       }
       expect(sorted(books.flatMap((b) => b.review))).toEqual(sorted(all.review));
@@ -257,6 +257,29 @@ describe("buildSlantExport", () => {
       (r) => r[1] === "Client" && String(r[3]).startsWith(`Meeting on ${r[2]}`),
     );
     expect(notes).toHaveLength(meetings.length);
+  });
+
+  it("lists meeting dates alone, one note per client under the same names", () => {
+    const { meetingDates } = buildSlantExport(book({
+      clients: [client("c1", "Whitfield, Daniel"), client("c2", "Vogel, Peter")],
+      contactEvents: [
+        touch("e1", "c1", { eventDate: "2025-12-01", notes: null }),
+        touch("e2", "c1", { eventDate: "2026-03-14", advisor: "advisor_b" }),
+        touch("e3", "c1", { type: "call", eventDate: "2026-04-01" }),
+        touch("e4", "c2", { type: "call" }),
+      ],
+    }));
+    expect(meetingDates.rows).toEqual([
+      ["Whitfield, Daniel", "Client", "", "Meeting dates, newest first: 03/14/2026 (Beau); 12/01/2025 (Matt)"],
+    ]);
+
+    const all = buildSlantExport(base);
+    const noteNames = new Set(all.notes.rows.map((r) => r[0]));
+    expect(all.meetingDates.rows.every((r) => noteNames.has(r[0]))).toBe(true);
+    const text = all.meetingDates.rows.map((r) => r[3]).join();
+    for (const e of base.contactEvents.filter((x) => x.type === "meeting")) {
+      expect(text).toContain(e.eventDate.replace(/(\d+)-(\d+)-(\d+)/, "$2/$3/$1"));
+    }
   });
 
   it("carries the whole demo book, every note matching an exported household", () => {

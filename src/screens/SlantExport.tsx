@@ -199,6 +199,29 @@ export function SlantExport() {
             : " Finish this book's files before the next book, and download every book from this same login so the names line up."}
         </p>
       </section>
+
+      <section className="card p-5">
+        <h2 className="text-sm font-semibold">Notes already in Slant without their dates?</h2>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-2xl text-[13px] text-ink-soft">
+            This adds one note per client listing every meeting date, without repeating the notes you
+            already uploaded. Upload it as a Note, with the same tab and book you used before so the
+            names match.
+          </p>
+          <Button
+            disabled={result.meetingDates.rows.length === 0}
+            onClick={() =>
+              downloadCsv(
+                `slant-${bookSlug}-meeting-dates-${today}.csv`,
+                result.meetingDates.headers,
+                result.meetingDates.rows,
+              )
+            }
+          >
+            Download meeting dates
+          </Button>
+        </div>
+      </section>
     </div>
   );
 }

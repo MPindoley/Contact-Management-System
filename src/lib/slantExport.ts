@@ -56,7 +56,7 @@ export const NOTE_HEADERS = ["Record Name*", "Record Type*", "Original created d
 
 type Row = Record<string, string | number | null>;
 /** What a note attaches to in Slant, and whose upload it belongs in. */
-type NoteRecord = { name: string; type: string; book: AdvisorAssignment };
+type NoteRecord = { household: string; name: string; type: string; book: AdvisorAssignment };
 type Cells = Array<string | number | null>;
 
 export interface SlantSheet {
@@ -75,6 +75,8 @@ export interface SlantExport {
   clients: SlantSheet;
   prospects: SlantSheet;
   notes: SlantSheet;
+  /** One note per record listing when we met, for notes already uploaded without dates. */
+  meetingDates: SlantSheet;
   review: NameToReview[];
 }
 
@@ -251,6 +253,7 @@ export function buildSlantExport(
   const clientRows: Row[] = [];
   const recordNameByClient = new Map<string, string>();
   const bookByClient = new Map<string, AdvisorAssignment>();
+  const householdByClient = new Map<string, string>();
   const mainRowByClient = new Map<string, Row>();
   const uniqueClientName = uniqueNamer();
 
@@ -280,6 +283,7 @@ export function buildSlantExport(
     for (const m of ordered) {
       recordNameByClient.set(m.id, householdName);
       bookByClient.set(m.id, head.assignedAdvisor);
+      householdByClient.set(m.id, householdId);
       const { people, sure } = split.get(m.id)!;
       const key = people[0].full.toLowerCase();
       if (inBook(head.assignedAdvisor) && (!sure || (listed.has(key) && !viaRedtail))) {
@@ -359,6 +363,7 @@ export function buildSlantExport(
   const clientByName = new Map(data.clients.map((c) => [c.householdName.trim().toLowerCase(), c]));
   const prospectRows: Row[] = [];
   const clientRecord = (id: string): NoteRecord => ({
+    household: householdByClient.get(id)!,
     name: recordNameByClient.get(id)!,
     type: "Client",
     book: bookByClient.get(id)!,
@@ -377,6 +382,7 @@ export function buildSlantExport(
     }
     const householdName = uniqueProspectName(p.name);
     recordForProspect.set(p.id, {
+      household: p.id,
       name: (viaRedtail && personalProspect.get(p.id)!.name) || householdName,
       type: "Prospect",
       book: p.assignedAdvisor,
@@ -432,8 +438,18 @@ export function buildSlantExport(
     else touches.set(key, { event: e, who: [client.householdName] });
   }
   const by = (author: TouchAuthor) => TOUCH_AUTHOR_LABELS[author];
+  const met = new Map<string, { record: NoteRecord; meetings: Array<{ date: string; who: string }> }>();
+  const addMeeting = (record: NoteRecord, date: string, author: TouchAuthor) => {
+    if (!inBook(record.book)) return;
+    // By household, not name alone: two clients can share a name.
+    const key = `${record.household}|${record.name}`;
+    const entry = met.get(key) ?? { record, meetings: [] };
+    entry.meetings.push({ date, who: by(author) });
+    met.set(key, entry);
+  };
   for (const { event: e, who } of touches.values()) {
     const name = recordNameByClient.get(e.clientId)!;
+    if (e.type === "meeting") addMeeting(clientRecord(e.clientId), e.eventDate, e.advisor);
     addNote(
       clientRecord(e.clientId),
       e.eventDate,
@@ -472,6 +488,7 @@ export function buildSlantExport(
   }
   for (const e of data.prospectEvents) {
     const record = recordForProspect.get(e.prospectId);
+    if (record && e.type === "meeting") addMeeting(record, e.eventDate, e.advisor);
     if (record) addNote(record, e.eventDate, [`${PROSPECT_EVENT_LABELS[e.type]} on ${usDate(e.eventDate)}`, by(e.advisor)], e.notes);
   }
   notes.sort((a, b) => a.record.localeCompare(b.record) || a.date.localeCompare(b.date));
@@ -482,6 +499,16 @@ export function buildSlantExport(
     notes: {
       headers: NOTE_HEADERS,
       rows: notes.map((n) => [n.record, n.type, usDate(n.date), n.content]),
+    },
+    meetingDates: {
+      headers: NOTE_HEADERS,
+      rows: [...met.values()]
+        .sort((a, b) => a.record.name.localeCompare(b.record.name))
+        .map(({ record, meetings }) => {
+          meetings.sort((a, b) => b.date.localeCompare(a.date));
+          const list = [...new Set(meetings.map((m) => `${usDate(m.date)} (${m.who})`))].join("; ");
+          return [record.name, record.type, "", `Meeting dates, newest first: ${list}`];
+        }),
     },
     review,
   };
