@@ -13,6 +13,7 @@ import {
   TOUCH_AUTHOR_LABELS,
   sortedTags,
   tagLabel,
+  type AdvisorAssignment,
   type Client,
   type DataSnapshot,
   type FamilyRole,
@@ -54,6 +55,8 @@ export const PROSPECT_HEADERS = [
 export const NOTE_HEADERS = ["Record Name*", "Record Type*", "Original created date", "Note Content*"];
 
 type Row = Record<string, string | number | null>;
+/** What a note attaches to in Slant, and whose upload it belongs in. */
+type NoteRecord = { name: string; type: string; book: AdvisorAssignment };
 type Cells = Array<string | number | null>;
 
 export interface SlantSheet {
@@ -223,8 +226,18 @@ const SLANT_ROLE: Partial<Record<FamilyRole, string>> = {
  * `viaRedtail`: the clients reach Slant from a Redtail backup, so notes are
  * addressed to people instead of our household names, and each client gets a
  * summary note carrying what Redtail doesn't have (tier, tags, assets…).
+ *
+ * `book`: only that book's records, for uploading one book at a time. A family
+ * goes whole into its head's book, so the three books add up to exactly "all".
+ * Names are still worked out over everything, or the same household name in two
+ * books would collide once both are in Slant.
  */
-export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantExport {
+export function buildSlantExport(
+  data: DataSnapshot,
+  viaRedtail = false,
+  book: AdvisorAssignment | "all" = "all",
+): SlantExport {
+  const inBook = (owner: AdvisorAssignment) => book === "all" || owner === book;
   const review: NameToReview[] = [];
   const tagDefs = sortedTags(data.clientTags);
 
@@ -237,6 +250,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
 
   const clientRows: Row[] = [];
   const recordNameByClient = new Map<string, string>();
+  const bookByClient = new Map<string, AdvisorAssignment>();
   const mainRowByClient = new Map<string, Row>();
   const uniqueClientName = uniqueNamer();
 
@@ -265,9 +279,10 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
     const listed = new Set<string>();
     for (const m of ordered) {
       recordNameByClient.set(m.id, householdName);
+      bookByClient.set(m.id, head.assignedAdvisor);
       const { people, sure } = split.get(m.id)!;
       const key = people[0].full.toLowerCase();
-      if (!sure || (listed.has(key) && !viaRedtail)) {
+      if (inBook(head.assignedAdvisor) && (!sure || (listed.has(key) && !viaRedtail))) {
         review.push({
           id: m.id,
           kind: "client",
@@ -279,7 +294,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
     }
 
     for (const m of ordered) {
-      const book: Row = {
+      const owner: Row = {
         Advisor: ADVISOR_LABELS[m.assignedAdvisor],
         "Client Status": m.active ? "Active" : "Inactive",
       };
@@ -287,7 +302,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
         if (i === 0) {
           const row: Row = {
             ...shared,
-            ...book,
+            ...owner,
             ...personCells(person),
             "Household Role":
               m === head ? HEAD : ((m.familyRole && SLANT_ROLE[m.familyRole]) ?? OTHER_ADULT),
@@ -302,7 +317,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
             "Original Household Name": m.householdName,
             "Family Role": m.familyRole && FAMILY_ROLE_LABELS[m.familyRole],
           };
-          clientRows.push(row);
+          if (inBook(head.assignedAdvisor)) clientRows.push(row);
           mainRowByClient.set(m.id, row);
           return;
         }
@@ -310,9 +325,9 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
         const key = person.full.toLowerCase();
         if (listed.has(key)) return;
         listed.add(key);
-        clientRows.push({
+        if (inBook(head.assignedAdvisor)) clientRows.push({
           ...shared,
-          ...book,
+          ...owner,
           ...personCells(person),
           "Household Role": m === head && i === 1 && !hasSpouse ? "Spouse" : OTHER_ADULT,
         });
@@ -328,7 +343,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
       const { name, shared } = personal.get(c.id)!;
       // Deliberately matches nothing: better skipped than on the wrong client.
       recordNameByClient.set(c.id, name ?? (shared ? `${c.householdName} (add by hand)` : c.householdName));
-      if (shared) {
+      if (shared && inBook(bookByClient.get(c.id)!)) {
         review.push({
           id: c.id,
           kind: "client",
@@ -343,7 +358,12 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
   // client, so send those notes to the client instead of listing them twice.
   const clientByName = new Map(data.clients.map((c) => [c.householdName.trim().toLowerCase(), c]));
   const prospectRows: Row[] = [];
-  const recordForProspect = new Map<string, { name: string; type: string }>();
+  const clientRecord = (id: string): NoteRecord => ({
+    name: recordNameByClient.get(id)!,
+    type: "Client",
+    book: bookByClient.get(id)!,
+  });
+  const recordForProspect = new Map<string, NoteRecord>();
   const uniqueProspectName = uniqueNamer();
   const personalProspect = personalNames(
     data.prospects.map((p) => ({ id: p.id, name: p.name, household: p.id })),
@@ -352,14 +372,16 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
   for (const p of data.prospects) {
     const client = p.status === "converted" && clientByName.get(p.name.trim().toLowerCase());
     if (client) {
-      recordForProspect.set(p.id, { name: recordNameByClient.get(client.id)!, type: "Client" });
+      recordForProspect.set(p.id, clientRecord(client.id));
       continue;
     }
     const householdName = uniqueProspectName(p.name);
     recordForProspect.set(p.id, {
       name: (viaRedtail && personalProspect.get(p.id)!.name) || householdName,
       type: "Prospect",
+      book: p.assignedAdvisor,
     });
+    if (!inBook(p.assignedAdvisor)) continue;
     const { people, sure } = splitPeople(p.name);
     if (!sure) {
       review.push({ id: p.id, kind: "prospect", name: p.name, reason: "Check first and last name" });
@@ -381,17 +403,19 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
   // Notes. Every touch goes across, written up or not: it is the service record.
   const notes: Array<{ record: string; type: string; date: string; content: string }> = [];
   const addNote = (
-    record: { name: string; type: string },
+    record: NoteRecord,
     date: string,
     heading: Array<string | false | null>,
     text: string | null,
-  ) =>
+  ) => {
+    if (!inBook(record.book)) return;
     notes.push({
       record: record.name,
       type: record.type,
       date,
       content: [heading.filter(Boolean).join(" · "), text?.trim()].filter(Boolean).join(" — "),
     });
+  };
 
   // A joint meeting is stored once per member; inside one Slant household those
   // copies are the same note, so write it once and name who it covered.
@@ -411,7 +435,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
   for (const { event: e, who } of touches.values()) {
     const name = recordNameByClient.get(e.clientId)!;
     addNote(
-      { name, type: "Client" },
+      clientRecord(e.clientId),
       e.eventDate,
       [
         CONTACT_TYPE_LABELS[e.type],
@@ -435,7 +459,7 @@ export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantE
         .filter((h) => row[h] !== null && row[h] !== "")
         .map((h) => `${h}: ${row[h]}`);
       addNote(
-        { name: recordNameByClient.get(c.id)!, type: "Client" }, "",
+        clientRecord(c.id), "",
         ["Relationship Hub record"], facts.join("; "),
       );
     }

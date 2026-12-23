@@ -141,6 +141,48 @@ describe("buildSlantExport", () => {
     expect(orphan.notes.rows[0].slice(0, 2)).toEqual(["Sandoval, Marcus", "Prospect"]);
   });
 
+  describe("one book at a time", () => {
+    const data = book({
+      families: [{ id: "f1", name: "Whitfield Family", createdAt: "" }],
+      clients: [
+        client("c1", "Whitfield, Daniel & Mara", { familyId: "f1", familyRole: "head" }),
+        client("c2", "Whitfield, Jake", { familyId: "f1", familyRole: "child", assignedAdvisor: "advisor_b" }),
+        client("c3", "Nguyen, Lin"),
+        client("c4", "Nguyen, Lin", { assignedAdvisor: "advisor_b" }),
+        client("c5", "Castellanos Family", { assignedAdvisor: "joint" }),
+        client("c6", "Sandoval, Marcus", { assignedAdvisor: "joint" }),
+      ],
+      contactEvents: ["c1", "c2", "c3", "c4", "c5"].map((id) => touch(`e-${id}`, id, { notes: id })),
+      prospects: [
+        // Converted out of Matt's pipeline into a joint client: notes follow the client.
+        { ...base.prospects[0], id: "p1", name: "Sandoval, Marcus", status: "converted", notes: "Referral" },
+        { ...base.prospects[0], id: "p2", name: "Greenfield, Tara", assignedAdvisor: "advisor_b", notes: "Lead" },
+      ],
+    });
+
+    it.each([false, true])("splits everything three ways, nothing lost or repeated (redtail: %s)", (viaRedtail) => {
+      const all = buildSlantExport(data, viaRedtail);
+      const books = (["matt", "joint", "advisor_b"] as const).map((b) => buildSlantExport(data, viaRedtail, b));
+      const sorted = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).sort();
+      for (const sheet of ["clients", "prospects", "notes"] as const) {
+        expect(sorted(books.flatMap((b) => b[sheet].rows))).toEqual(sorted(all[sheet].rows));
+      }
+      expect(sorted(books.flatMap((b) => b.review))).toEqual(sorted(all.review));
+    });
+
+    it("keeps a family together and same-named clients apart", () => {
+      const names = (b: "matt" | "advisor_b") =>
+        records(buildSlantExport(data, false, b).clients).map((r) => [r["Full name"], r["Household Name"], r.Advisor]);
+      expect(names("matt")).toEqual([
+        ["Daniel Whitfield", "Whitfield Family", "Matt"],
+        ["Mara Whitfield", "Whitfield Family", "Matt"],
+        ["Jake Whitfield", "Whitfield Family", "Beau"],
+        ["Lin Nguyen", "Nguyen, Lin", "Matt"],
+      ]);
+      expect(names("advisor_b")).toEqual([["Lin Nguyen", "Nguyen, Lin (2)", "Beau"]]);
+    });
+  });
+
   describe("when the clients come from a Redtail backup", () => {
     const run = (over: Partial<DataSnapshot>) => buildSlantExport(book(over), true);
 
