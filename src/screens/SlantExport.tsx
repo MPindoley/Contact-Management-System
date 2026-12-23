@@ -11,17 +11,24 @@ import {
   PROSPECT_CUSTOM_FIELDS,
   type SlantSheet,
 } from "../lib/slantExport";
-import { Button, Segmented } from "../components/ui";
+import { ADVISOR_LABELS, type AdvisorAssignment } from "../types";
+import { Button, Field, Segmented, Select } from "../components/ui";
 
 type Route = "redtail" | "csv";
+
+const BOOKS: AdvisorAssignment[] = ["matt", "joint", "advisor_b"];
 
 export function SlantExport() {
   const { data, today, currentUser } = useApp();
   const [route, setRoute] = useState<Route>("csv");
   const viaRedtail = route === "redtail";
-  const result = useMemo(() => (data ? buildSlantExport(data, viaRedtail) : null), [data, viaRedtail]);
+  const [book, setBook] = useState<AdvisorAssignment | "all">("all");
+  const result = useMemo(
+    () => (data ? buildSlantExport(data, viaRedtail, book) : null),
+    [data, viaRedtail, book],
+  );
 
-  if (!result || !currentUser) return null;
+  if (!data || !result || !currentUser) return null;
 
   const files: Array<{ type: string; slug: string; unit: string; sheet: SlantSheet }> = [
     ...(viaRedtail
@@ -35,6 +42,7 @@ export function SlantExport() {
       sheet: result.notes,
     },
   ];
+  const bookSlug = book === "all" ? "all-books" : ADVISOR_LABELS[book].toLowerCase();
   let step = 0;
 
   return (
@@ -61,12 +69,30 @@ export function SlantExport() {
         ]}
       />
 
+      <div className="max-w-md">
+        <Field
+          label="Book"
+          hint="A family with clients in two books goes whole with its head's book. Each client keeps their own advisor."
+        >
+          <Select value={book} onChange={(e) => setBook(e.target.value as AdvisorAssignment | "all")}>
+            <option value="all">All books together</option>
+            {BOOKS.filter((b) =>
+              [...data.clients, ...data.prospects].some((r) => r.assignedAdvisor === b),
+            ).map((b) => (
+              <option key={b} value={b}>
+                {ADVISOR_LABELS[b]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+
       {currentUser.role !== "assistant" && (
         <p className="rounded-xl border border-gold-300 bg-gold-50 px-4 py-3 text-sm text-gold-900">
-          <span className="font-semibold">This isn't the whole firm.</span>{" "}
+          <span className="font-semibold">This login can't export the whole firm.</span>{" "}
           {currentUser.seesAllBooks
-            ? "It has every client, but not the prospects in other advisors' books."
-            : "It has only your own book and joint households."}{" "}
+            ? "It sees every client, but not the prospects in other advisors' books."
+            : "It sees only your own book and joint households."}{" "}
           For a complete export, sign in as the assistant.
         </p>
       )}
@@ -138,7 +164,7 @@ export function SlantExport() {
 
       <section className="card p-5">
         <h2 className="text-sm font-semibold">
-          {++step}. Download, then upload in this order
+          {++step}. Download{book !== "all" && ` ${ADVISOR_LABELS[book]}'s book`}, then upload in this order
         </h2>
         <p className="mt-1 text-[13px] text-ink-soft">
           In Slant: Settings → Data import → CSV upload, choosing the matching record type. Notes go
@@ -158,7 +184,7 @@ export function SlantExport() {
                 variant="primary"
                 disabled={sheet.rows.length === 0}
                 aria-label={`Download ${type} CSV`}
-                onClick={() => downloadCsv(`slant-${slug}-${today}.csv`, sheet.headers, sheet.rows)}
+                onClick={() => downloadCsv(`slant-${bookSlug}-${slug}-${today}.csv`, sheet.headers, sheet.rows)}
               >
                 Download CSV
               </Button>
@@ -167,6 +193,9 @@ export function SlantExport() {
         </ul>
         <p className="mt-2 text-[13px] text-clay-700">
           Upload each file only once. A second upload creates duplicates.
+          {book === "all"
+            ? " If you upload one book at a time, don't upload these as well."
+            : " Finish this book's files before the next book, and download every book from this same login so the names line up."}
         </p>
       </section>
     </div>
