@@ -438,7 +438,8 @@ export function buildSlantExport(
       clientRecord(e.clientId),
       e.eventDate,
       [
-        CONTACT_TYPE_LABELS[e.type],
+        // Dated in the text as well as the column, so the date survives however Slant maps it.
+        `${CONTACT_TYPE_LABELS[e.type]} on ${usDate(e.eventDate)}`,
         by(e.advisor),
         e.durationMinutes !== null && `${e.durationMinutes} min`,
         // Only worth saying when the household is a family of several records.
@@ -471,7 +472,7 @@ export function buildSlantExport(
   }
   for (const e of data.prospectEvents) {
     const record = recordForProspect.get(e.prospectId);
-    if (record) addNote(record, e.eventDate, [PROSPECT_EVENT_LABELS[e.type], by(e.advisor)], e.notes);
+    if (record) addNote(record, e.eventDate, [`${PROSPECT_EVENT_LABELS[e.type]} on ${usDate(e.eventDate)}`, by(e.advisor)], e.notes);
   }
   notes.sort((a, b) => a.record.localeCompare(b.record) || a.date.localeCompare(b.date));
 

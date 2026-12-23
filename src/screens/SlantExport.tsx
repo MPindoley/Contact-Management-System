@@ -169,6 +169,7 @@ export function SlantExport() {
         <p className="mt-1 text-[13px] text-ink-soft">
           In Slant: Settings → Data import → CSV upload, choosing the matching record type. Notes go
           last because they attach by name, and Slant skips any it can't match without telling you.
+          {" "}Every meeting, call and voicemail is its own note that opens with its date.
           {viaRedtail && " Skip the Prospect file if those people are already in Redtail."}
         </p>
         <ul className="mt-3 divide-y divide-stone-100">
