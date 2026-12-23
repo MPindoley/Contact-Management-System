@@ -230,7 +230,9 @@ the needle more than a quiet Tier C one. Green ≥ 90, yellow ≥ 70, red below.
   name so it attaches to those records, with one summary note per client for the
   tier, tags and assets Redtail doesn't have. Pick a
   **Book** to upload Matt, Joint and Beau one at a time; a family that spans
-  books goes whole with its head. The mapping lives in `src/lib/slantExport.ts`.
+  books goes whole with its head. *Download meeting dates* gives
+  one note per client listing when you met, for notes already uploaded without
+  dates. The mapping lives in `src/lib/slantExport.ts`.
 - **Install on your phone** — it's a PWA: "Add to Home Screen" on iOS/Android
   and it opens full-screen like a native app, with the shell cached for
   flaky-signal moments.
