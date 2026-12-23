@@ -300,6 +300,32 @@ function unwrap<T>(result: { data: T | null; error: { message: string } | null }
 }
 
 /**
+ * Every row of a table. Supabase caps each response (1,000 rows by default)
+ * whatever .limit() asks for, and says nothing when it does, so a single select
+ * quietly drops the oldest history. Page until the exact count is in.
+ */
+export async function fetchAllRows<T>(
+  db: SupabaseClient,
+  table: string,
+  what: string,
+  orderBy: string,
+  ascending = true,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const { data, count, error } = await db
+      .from(table)
+      .select("*", { count: "exact" })
+      .order(orderBy, { ascending })
+      .order("id") // unique tiebreak, or rows can repeat or vanish between pages
+      .range(rows.length, rows.length + 999);
+    if (error) throw new Error(`${what}: ${error.message}`);
+    rows.push(...(data as T[]));
+    if (data.length === 0 || rows.length >= (count ?? 0)) return rows;
+  }
+}
+
+/**
  * Row-level security speaks in Postgres. Nobody using a CRM should have to.
  */
 /** Keywords are matched lower-case, so they are stored that way. */
@@ -352,29 +378,27 @@ export function createSupabaseAdapter(): DataAdapter {
       clientTags,
     ] = await Promise.all([
         db.from("users").select("*").order("name"),
-        db.from("clients").select("*").order("household_name"),
+        fetchAllRows<ClientRow>(db, "clients", "Loading clients", "household_name"),
         db.from("service_models").select("*").order("tier"),
-        db.from("contact_events").select("*").order("event_date", { ascending: false }).limit(5000),
-        db.from("due_dates").select("*"),
-        db.from("tasks").select("*").order("due_date"),
-        db.from("prospects").select("*").order("name"),
-        db.from("prospect_events").select("*").order("event_date", { ascending: false }).limit(5000),
-        db.from("families").select("*").order("name"),
+        fetchAllRows<ContactEventRow>(db, "contact_events", "Loading contact events", "event_date", false),
+        fetchAllRows<DueDateRow>(db, "due_dates", "Loading due dates", "due_date"),
+        fetchAllRows<TaskRow>(db, "tasks", "Loading tasks", "due_date"),
+        fetchAllRows<ProspectRow>(db, "prospects", "Loading prospects", "name"),
+        fetchAllRows<ProspectEventRow>(db, "prospect_events", "Loading prospect events", "event_date", false),
+        fetchAllRows<FamilyRow>(db, "families", "Loading families", "name"),
         db.from("client_tags").select("*").order("sort_order"),
       ]);
 
     return {
       users: unwrap<UserRow[]>(users, "Loading users").map(mapUser),
-      clients: unwrap<ClientRow[]>(clients, "Loading clients").map(mapClient),
+      clients: clients.map(mapClient),
       serviceModels: unwrap<ServiceModelRow[]>(models, "Loading service models").map(mapModel),
-      contactEvents: unwrap<ContactEventRow[]>(events, "Loading contact events").map(mapEvent),
-      dueDates: unwrap<DueDateRow[]>(dueDates, "Loading due dates").map(mapDueDate),
-      tasks: unwrap<TaskRow[]>(tasks, "Loading tasks").map(mapTask),
-      prospects: unwrap<ProspectRow[]>(prospects, "Loading prospects").map(mapProspect),
-      prospectEvents: unwrap<ProspectEventRow[]>(prospectEvents, "Loading prospect events").map(
-        mapProspectEvent,
-      ),
-      families: unwrap<FamilyRow[]>(families, "Loading families").map(mapFamily),
+      contactEvents: events.map(mapEvent),
+      dueDates: dueDates.map(mapDueDate),
+      tasks: tasks.map(mapTask),
+      prospects: prospects.map(mapProspect),
+      prospectEvents: prospectEvents.map(mapProspectEvent),
+      families: families.map(mapFamily),
       // Falls back to the built-in set when the table is missing, so the app
       // still runs against a database that has not had migration 0011 yet.
       clientTags: clientTags.error

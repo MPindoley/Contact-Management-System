@@ -138,6 +138,7 @@ export function Clients() {
             </Button>
           )}
           <Button onClick={() => navigate("/clients/import")}>Import CSV</Button>
+          <Button onClick={() => navigate("/clients/export")}>Export for Slant</Button>
           <Button
             variant="primary"
             onClick={() => setAdding(true)}
