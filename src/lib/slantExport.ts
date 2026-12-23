@@ -175,6 +175,32 @@ function personCells(p: Person): Row {
   };
 }
 
+/**
+ * After a Redtail import the names in Slant are Redtail's, not ours, so notes
+ * have to match on the person: "Daniel Whitfield". Null when that isn't safe —
+ * no clear person, or a name two households share, where a note could land on
+ * the wrong client.
+ */
+function personalNames(
+  records: Array<{ id: string; name: string; household: string }>,
+): Map<string, { name: string | null; shared: boolean }> {
+  const short = (p: Person) => (p.first && p.last ? `${p.first} ${p.last}` : p.full);
+  const holders = new Map<string, Set<string>>();
+  for (const r of records) {
+    for (const p of splitPeople(r.name).people) {
+      const key = short(p).toLowerCase();
+      holders.set(key, (holders.get(key) ?? new Set()).add(r.household));
+    }
+  }
+  return new Map(
+    records.map((r) => {
+      const person = splitPeople(r.name).people[0];
+      const shared = holders.get(short(person).toLowerCase())!.size > 1;
+      return [r.id, { name: person.first && !shared ? short(person) : null, shared }];
+    }),
+  );
+}
+
 const toSheet = (headers: string[], rows: Row[]): SlantSheet => ({
   headers,
   rows: rows.map((r) => headers.map((h) => r[h] ?? "")),
@@ -193,7 +219,12 @@ const SLANT_ROLE: Partial<Record<FamilyRole, string>> = {
 // The export
 // ---------------------------------------------------------------------------
 
-export function buildSlantExport(data: DataSnapshot): SlantExport {
+/**
+ * `viaRedtail`: the clients reach Slant from a Redtail backup, so notes are
+ * addressed to people instead of our household names, and each client gets a
+ * summary note carrying what Redtail doesn't have (tier, tags, assets…).
+ */
+export function buildSlantExport(data: DataSnapshot, viaRedtail = false): SlantExport {
   const review: NameToReview[] = [];
   const tagDefs = sortedTags(data.clientTags);
 
@@ -206,6 +237,7 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
 
   const clientRows: Row[] = [];
   const recordNameByClient = new Map<string, string>();
+  const mainRowByClient = new Map<string, Row>();
   const uniqueClientName = uniqueNamer();
 
   for (const [householdId, members] of households) {
@@ -235,7 +267,7 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
       recordNameByClient.set(m.id, householdName);
       const { people, sure } = split.get(m.id)!;
       const key = people[0].full.toLowerCase();
-      if (!sure || listed.has(key)) {
+      if (!sure || (listed.has(key) && !viaRedtail)) {
         review.push({
           id: m.id,
           kind: "client",
@@ -253,7 +285,7 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
       };
       split.get(m.id)!.people.forEach((person, i) => {
         if (i === 0) {
-          clientRows.push({
+          const row: Row = {
             ...shared,
             ...book,
             ...personCells(person),
@@ -269,7 +301,9 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
             "Redtail ID": m.redtailId,
             "Original Household Name": m.householdName,
             "Family Role": m.familyRole && FAMILY_ROLE_LABELS[m.familyRole],
-          });
+          };
+          clientRows.push(row);
+          mainRowByClient.set(m.id, row);
           return;
         }
         // The "& Mara" half — unless Mara already has her own row in the family.
@@ -286,12 +320,34 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
     }
   }
 
+  if (viaRedtail) {
+    const personal = personalNames(
+      data.clients.map((c) => ({ id: c.id, name: c.householdName, household: c.familyId ?? c.id })),
+    );
+    for (const c of data.clients) {
+      const { name, shared } = personal.get(c.id)!;
+      // Deliberately matches nothing: better skipped than on the wrong client.
+      recordNameByClient.set(c.id, name ?? (shared ? `${c.householdName} (add by hand)` : c.householdName));
+      if (shared) {
+        review.push({
+          id: c.id,
+          kind: "client",
+          name: c.householdName,
+          reason: "Shares a name with another client: link as a family, or add its notes by hand",
+        });
+      }
+    }
+  }
+
   // Prospects. Converting one leaves the prospect behind next to the new
   // client, so send those notes to the client instead of listing them twice.
   const clientByName = new Map(data.clients.map((c) => [c.householdName.trim().toLowerCase(), c]));
   const prospectRows: Row[] = [];
   const recordForProspect = new Map<string, { name: string; type: string }>();
   const uniqueProspectName = uniqueNamer();
+  const personalProspect = personalNames(
+    data.prospects.map((p) => ({ id: p.id, name: p.name, household: p.id })),
+  );
 
   for (const p of data.prospects) {
     const client = p.status === "converted" && clientByName.get(p.name.trim().toLowerCase());
@@ -300,7 +356,10 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
       continue;
     }
     const householdName = uniqueProspectName(p.name);
-    recordForProspect.set(p.id, { name: householdName, type: "Prospect" });
+    recordForProspect.set(p.id, {
+      name: (viaRedtail && personalProspect.get(p.id)!.name) || householdName,
+      type: "Prospect",
+    });
     const { people, sure } = splitPeople(p.name);
     if (!sure) {
       review.push({ id: p.id, kind: "prospect", name: p.name, reason: "Check first and last name" });
@@ -359,10 +418,27 @@ export function buildSlantExport(data: DataSnapshot): SlantExport {
         by(e.advisor),
         e.durationMinutes !== null && `${e.durationMinutes} min`,
         // Only worth saying when the household is a family of several records.
-        Boolean(clientById.get(e.clientId)!.familyId) && who.join("; ") !== name && who.join("; "),
+        (who.length > 1 || (!viaRedtail && Boolean(clientById.get(e.clientId)!.familyId))) &&
+          who.join("; ") !== name &&
+          who.join("; "),
       ],
       e.notes,
     );
+  }
+  if (viaRedtail) {
+    for (const c of data.clients) {
+      const row = {
+        ...mainRowByClient.get(c.id)!,
+        Tags: c.tags.map((t) => tagLabel(tagDefs, t)).join(", "),
+      } as Row;
+      const facts = [...CLIENT_CUSTOM_FIELDS, "Tags", "Mobile Phone"]
+        .filter((h) => row[h] !== null && row[h] !== "")
+        .map((h) => `${h}: ${row[h]}`);
+      addNote(
+        { name: recordNameByClient.get(c.id)!, type: "Client" }, "",
+        ["Relationship Hub record"], facts.join("; "),
+      );
+    }
   }
   for (const p of data.prospects) {
     if (p.notes?.trim()) {

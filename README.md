@@ -224,7 +224,11 @@ the needle more than a quiet Tier C one. Green ≥ 90, yellow ≥ 70, red below.
   Slant takes one record type per upload. Households are split into one row per
   person, linked families become one Slant household, and names that can't be
   split confidently are listed to fix first. Email, address, birth date and SSN
-  columns come out blank — this app has never stored them. The mapping lives in
+  columns come out blank — this app has never stored them. If the clients
+  will come from Redtail, use the *Clients from Redtail* tab instead: Slant
+  imports a Redtail backup itself, and the Notes file is addressed to people by
+  name so it attaches to those records, with one summary note per client for the
+  tier, tags and assets Redtail doesn't have. The mapping lives in
   `src/lib/slantExport.ts`.
 - **Install on your phone** — it's a PWA: "Add to Home Screen" on iOS/Android
   and it opens full-screen like a native app, with the shell cached for

@@ -141,6 +141,73 @@ describe("buildSlantExport", () => {
     expect(orphan.notes.rows[0].slice(0, 2)).toEqual(["Sandoval, Marcus", "Prospect"]);
   });
 
+  describe("when the clients come from a Redtail backup", () => {
+    const run = (over: Partial<DataSnapshot>) => buildSlantExport(book(over), true);
+
+    it("addresses notes to the person and adds one summary per client", () => {
+      const { notes } = run({
+        clients: [client("c1", "Whitfield, Daniel Q. & Mara", { tier: "S", revenue: 250000, tags: ["rmd"] })],
+        contactEvents: [touch("e1", "c1")],
+      });
+      expect(notes.rows).toEqual([
+        ["Daniel Whitfield", "Client", "", "Relationship Hub record — Advisor: Matt; Client Status: Active; Individual Tier: S; Managed Assets: 250000; Redtail ID: 48200; Original Household Name: Whitfield, Daniel Q. & Mara; Tags: RMD"],
+        ["Daniel Whitfield", "Client", "03/14/2026", "Meeting · Matt · 45 min — Annual review"],
+      ]);
+    });
+
+    it("gives each family member their own copy of a joint meeting", () => {
+      const { notes } = run({
+        families: [{ id: "f1", name: "Whitfield Family", createdAt: "" }],
+        clients: [
+          client("c1", "Whitfield, Daniel", { familyId: "f1", familyRole: "head" }),
+          client("c2", "Whitfield, Mara", { familyId: "f1", familyRole: "spouse" }),
+        ],
+        contactEvents: [touch("e1", "c1", { groupId: "g" }), touch("e2", "c2", { groupId: "g" })],
+      });
+      expect(notes.rows.filter((r) => r[2]).map((r) => r[0])).toEqual(["Daniel Whitfield", "Mara Whitfield"]);
+    });
+
+    it("never addresses a note to a name two households share", () => {
+      const { notes, review } = run({
+        clients: [client("c1", "Smith, John & Mary"), client("c2", "Smith, Mary"), client("c3", "Smith, John")],
+        contactEvents: [touch("e1", "c1"), touch("e2", "c2"), touch("e3", "c3")],
+      });
+      expect(new Set(notes.rows.map((r) => r[0]))).toEqual(new Set([
+        "Smith, John & Mary (add by hand)", "Smith, Mary (add by hand)", "Smith, John (add by hand)",
+      ]));
+      expect(review.map((r) => r.id)).toEqual(["c1", "c2", "c3"]);
+    });
+  });
+
+  it("puts every stored client detail and every written note in its place", () => {
+    const data = {
+      ...base,
+      clients: base.clients.map((c) => ({ ...c, nextMeetingDate: "2026-07-04", nextMeetingNote: `Agenda ${c.id}` })),
+    };
+    const out = buildSlantExport(data);
+    const rows = records(out.clients);
+    for (const c of data.clients) {
+      const row = rows.find((r) => r["Original Household Name"] === c.householdName);
+      expect(row).toMatchObject({
+        "Individual Tier": c.tier, "Managed Assets": c.revenue, "Redtail ID": c.redtailId,
+        "Mobile Phone": `+1 ${c.phone}`, "Money to Capture": c.heldAway ? "Yes" : "",
+        "Money to Capture Note": c.heldAwayNote ?? "", "Next Meeting Date": "07/04/2026",
+        "Next Meeting Note": `Agenda ${c.id}`,
+      });
+      for (const t of c.tags) {
+        expect(row!.Tags).toContain(data.clientTags.find((d) => d.id === t)!.label);
+      }
+    }
+    const count = (texts: string[]) => {
+      const m = new Map<string, number>();
+      for (const t of texts) m.set(t, (m.get(t) ?? 0) + 1);
+      return m;
+    };
+    const written = [...data.contactEvents, ...data.prospectEvents].flatMap((e) => e.notes ?? []);
+    const exported = out.notes.rows.flatMap((r) => String(r[3]).split(" — ").slice(1).join(" — ") || []);
+    expect(count(exported)).toEqual(count(written));
+  });
+
   it("carries the whole demo book, every note matching an exported household", () => {
     const out = buildSlantExport(base);
     const ids = new Set(records(out.clients).map((r) => r["Household ID"]));
