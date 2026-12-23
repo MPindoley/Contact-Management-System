@@ -8,6 +8,7 @@ import { Dashboard } from "./screens/Dashboard";
 import { ActionQueue } from "./screens/ActionQueue";
 import { Clients } from "./screens/Clients";
 import { ImportClients } from "./screens/ImportClients";
+import { SlantExport } from "./screens/SlantExport";
 import { Prospects } from "./screens/Prospects";
 import { ProspectProfile } from "./screens/ProspectProfile";
 import { ClientProfile } from "./screens/ClientProfile";
@@ -62,6 +63,7 @@ export default function App() {
                 <Route path="queue" element={<ActionQueue />} />
                 <Route path="clients" element={<Clients />} />
                 <Route path="clients/import" element={<ImportClients />} />
+                <Route path="clients/export" element={<SlantExport />} />
                 <Route path="clients/:clientId" element={<ClientProfile />} />
                 <Route path="clients/:clientId/prep" element={<MeetingPrep />} />
                 <Route path="prospects" element={<Prospects />} />

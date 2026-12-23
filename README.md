@@ -219,6 +219,13 @@ the needle more than a quiet Tier C one. Green ≥ 90, yellow ≥ 70, red below.
 - **Export & print** — Download-CSV on the Action Queue (the filtered list)
   and the Firm Report (a per-household service ledger), plus a clean Print
   view of the report for standup.
+- **Export for Slant** — Clients → *Export for Slant* downloads the book in
+  Slant's CSV template: Clients, Prospects and Notes, one file each because
+  Slant takes one record type per upload. Households are split into one row per
+  person, linked families become one Slant household, and names that can't be
+  split confidently are listed to fix first. Email, address, birth date and SSN
+  columns come out blank — this app has never stored them. The mapping lives in
+  `src/lib/slantExport.ts`.
 - **Install on your phone** — it's a PWA: "Add to Home Screen" on iOS/Android
   and it opens full-screen like a native app, with the shell cached for
   flaky-signal moments.
